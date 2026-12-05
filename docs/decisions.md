@@ -29,7 +29,8 @@ earlier choices, the commit messages (`git log`) are the record.
 - **Needs:** a server whose permission requests carry `selfGrant` and accept
   the `self-hour` / `self-done` scopes. On an older one the card offers only
   Allow once, as before.
-- **Who:** Manthosh.
+- **Who:** Manthosh. **Server:** the 2026-12-05 "owner allows their own
+  agent's request" entry there.
 
 ## 0.18.10 · Pictures pasted into Claude Code may be attached, after the owner sees them
 - **Decided:**
