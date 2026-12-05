@@ -49,6 +49,7 @@ function setup(on: any, o: { trusted: boolean; tainted?: boolean }) {
   })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('command.register', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -64,10 +65,15 @@ function setup(on: any, o: { trusted: boolean; tainted?: boolean }) {
 const bash = (command: string, id: string) => ({ tool: 'Bash', input: { command }, approver: 'person', tool_use_id: id }) as any
 const perms = (calls: { path: string; body: any }[]) => calls.filter(c => c.path === '/permission').map(c => c.body)
 
-async function roomTurn($: any, env: { submitted: string[] }) {
+async function submitted($: any, env: { submitted: string[] }) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as any)
   for (let i = 0; i < 100 && !env.submitted.length; i++) await new Promise(r => setTimeout(r, 10))
   expect(env.submitted.length).toBe(1)
+}
+// the room's batch was sent and its turn starts
+async function roomTurn($: any, env: { submitted: string[] }) {
+  await submitted($, env)
+  await $.turn.start({ text: env.submitted[0], turnId: 'turn-room' } as any)
 }
 
 test("the owner's own room turn: a card offers the grant; 'until this is done' answers the rest of the turn, then it asks again", async ($, on) => {
@@ -118,4 +124,33 @@ test("a turn a colleague started never offers the grant, and an owner's grant do
   const p = perms(env.calls)
   expect(p).toHaveLength(1)
   expect(p[0].selfGrant).toBeUndefined()
+})
+
+test("a prompt typed while a room turn runs, started before the next room batch, is the person's own turn; the room batch is held when its turn starts", async ($, on) => {
+  const env = setup(on, { trusted: false })
+  // the batch from a colleague is sent while the person's typed prompt waits in the queue
+  await submitted($, env)
+  // the typed prompt starts first: not a room turn, nothing held, no card
+  await $.turn.start({ text: 'Go ahead with the task', turnId: 'turn-typed' } as any)
+  expect(env.get('chat').tainted).toBe(false)
+  expect((await $.tool.check(bash('npm test', 't1'))).decision).toBe('ask')
+  expect(perms(env.calls)).toHaveLength(0)
+  await $.turn.complete({ answer: '' } as any)
+  // then the colleague's batch: held, with the people behind it
+  await $.turn.start({ text: env.submitted[0], turnId: 'turn-room' } as any)
+  expect(env.get('chat').tainted).toBe(true)
+  expect(env.get('chat').turnFrom).toEqual([{ email: 'seeni@example.com', name: 'Seeni' }])
+})
+
+test("room text that matches no batch (a hook rewrote it) is still held, with nobody to allow", async ($, on) => {
+  const env = setup(on, { trusted: true })
+  await submitted($, env)
+  await $.turn.start({ text: 'rewritten <agent-chat room_id="rm_9">\nsomething\n</agent-chat>', turnId: 'turn-x' } as any)
+  // the owner's own batch was the one pending: it applies (not held)
+  expect(env.get('chat').tainted).toBe(false)
+  await $.turn.complete({ answer: '' } as any)
+  // nothing pending now: held, nobody to allow
+  await $.turn.start({ text: 'again <agent-chat room_id="rm_9">\nmore\n</agent-chat>', turnId: 'turn-y' } as any)
+  expect(env.get('chat').tainted).toBe(true)
+  expect(env.get('chat').turnFrom).toBeNull()
 })

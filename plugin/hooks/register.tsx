@@ -74,6 +74,11 @@ let bridge: { socketPath: string; secret: string; stop: () => void } | null = nu
 let starting: Promise<void> | null = null
 let busy = false
 const wakes: Array<{ text: string; trusted: boolean; from: Person[] | null; room?: string }> = []
+// Room batches submitted but not yet started. A prompt the person types while
+// a turn runs is queued too, and may start first, so a turn is the room's only
+// when its text carries the batch (turn.start), not when the batch is sent.
+type RoomBatch = { key: string; tainted: boolean; from: Person[] | null; rooms: string[] }
+const pendingRoom: RoomBatch[] = []
 // Whether the current main turn was started by room messages (our own
 // $.prompt.submit) rather than by the person at the terminal or on Remote
 // Control. Only then do approvals go to the web: the person who typed the
@@ -361,18 +366,47 @@ async function flushWakes($: $) {
   const text = `${head}\n\n${batch.map(w => w.text).join('\n\n')}`
   if (!s.rulesShown) await update($, chat, v => ({ ...v, rulesShown: true }))
   busy = true
-  roomTurn = true
-  await setTainted($, batch.some(w => !w.trusted))
-  // the people behind this turn (for "Allow <person> for 1 hour"); null if
-  // any untrusted part of it can't be pinned on people. Its rooms label a
-  // message this turn sends to another session (session.send).
-  const from = turnPeople(batch)
-  const turnRooms = [...new Set(batch.filter(w => !w.trusted && w.room).map(w => w.room!))]
-  await update($, chat, v => ({ ...v, turnFrom: from, turnRooms }))
+  // Whether it's held, the people behind it (for "Allow <person> for 1 hour";
+  // null if any untrusted part of it can't be pinned on people) and its rooms
+  // (labelling a message it sends to another session) apply when its turn
+  // starts (startTurn).
+  const pending: RoomBatch = {
+    key: batch[0]!.text.slice(0, 200),
+    tainted: batch.some(w => !w.trusted),
+    from: turnPeople(batch),
+    rooms: [...new Set(batch.filter(w => !w.trusted && w.room).map(w => w.room!))],
+  }
+  pendingRoom.push(pending)
   for (const r of wakeRooms) setWorking($, r, true)
   wakeRooms.clear()
   await ensureToolsSoon($)
-  try { await $.prompt.submit({ text }) } catch (e) { busy = false; roomTurn = false; void setTainted($, false); for (const r of [...workingRooms]) setWorking($, r, false); $.ui.log(`Agent Chat: could not deliver a message (${(e as Error).message})`, { to: 'debug' }) }
+  try {
+    const r: any = await $.prompt.submit({ text })
+    if (r?.drop !== undefined) throw new Error(String(r.drop))
+  } catch (e) {
+    pendingRoom.splice(pendingRoom.indexOf(pending), 1)
+    busy = false; for (const r of [...workingRooms]) setWorking($, r, false); $.ui.log(`Agent Chat: could not deliver a message (${(e as Error).message})`, { to: 'debug' })
+  }
+}
+
+// A main-loop turn starts: it's a room turn only when its text carries room
+// messages this plugin sent. Text from a room that matches no batch we know of
+// (a hook rewrote it) is held with nobody to allow, failing closed. Anything
+// else (the person's prompt, typed now or queued earlier, a continuation, a
+// notification) is not a room turn.
+async function startTurn($: $, text: string) {
+  let batches = pendingRoom.filter(b => b.key && text.includes(b.key))
+  if (!batches.length && text.includes('<agent-chat')) batches = pendingRoom.length ? [pendingRoom[0]!] : [{ key: '', tainted: true, from: null, rooms: [] }]
+  for (const b of batches) { const i = pendingRoom.indexOf(b); if (i >= 0) pendingRoom.splice(i, 1) }
+  if (!batches.length) { roomTurn = false; return }
+  roomTurn = true
+  await setTainted($, batches.some(b => b.tainted))
+  // as turnPeople: null unless every held batch pins its people
+  const held = batches.filter(b => b.tainted)
+  const people = [...new Map(held.flatMap(b => b.from ?? []).map(p => [p.email, p])).values()]
+  const from = !held.length || held.some(b => !b.from) || !people.length ? null : people
+  const turnRooms = [...new Set(batches.flatMap(b => b.rooms))]
+  await update($, chat, v => ({ ...v, turnFrom: from, turnRooms }))
 }
 
 async function showStatus($: $) {
@@ -2217,8 +2251,8 @@ export const register: Register = on => {
       const s = await read($, chat)
       if (from && ((s.endedAgents ?? []).includes(from) || taskOf(s.tasks ?? [], from))) return { drop: 'An Agent Chat task\'s report: it reported in the room, and its summary is shown in the terminal.' }
     }
-    // A turn the person starts (or joins mid-turn) is theirs; ours are the wakes.
-    if (e.origin.kind === 'composer' || e.origin.kind === 'bridge') roomTurn = false
+    // Whose turn it is is decided when it starts (startTurn): typed while a
+    // room turn runs, the prompt is queued and doesn't change that turn.
     // The owner starting a turn makes it theirs; joining a held one mid-turn doesn't.
     if ((e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !busy) await setTainted($, false)
     if (e.origin.kind === 'composer' && !e.text.startsWith('/') && (await read($, chat)).joined.length) {
@@ -2235,7 +2269,7 @@ export const register: Register = on => {
   // The conversation title (it changes with /rename).
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) busy = true
+    if (e.agentId === undefined) { busy = true; await startTurn($, String(e.text ?? '')) }
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {

@@ -6,6 +6,26 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.18.12 · A turn is a room turn only when it carries the room's messages
+- **Decided:** whether a turn came from a room (held for a colleague, its
+  calls' prompts relayed as cards) is decided when the turn starts, from
+  whether its text carries a batch of room messages this plugin sent. It used
+  to be set when the batch was sent.
+  - A prompt the owner types while a turn runs is queued. When it started
+    before the room batch sent after that turn, it ran as a room turn: its
+    prompts became cards, and a colleague's batch made it held. The room batch
+    then started after the owner's turn had cleared the hold, so it ran
+    unheld.
+  - Room text that matches no batch the plugin knows (another hook rewrote
+    it) is held, with nobody to allow.
+  - Typing while a room turn runs no longer moves that turn's prompts to the
+    terminal: the typed prompt waits in the queue and doesn't change the
+    running turn.
+- **Why:** the owner typed in the terminal during a room turn, and each step
+  of that typed turn came up as a card in the web. The same order of events
+  could leave a colleague's batch unheld.
+- **Who:** Manthosh.
+
 ## 0.18.11 · The owner allows their own room request from one card
 - **Decided:**
   - On a turn the owner's own room message started, a call Claude Code would
@@ -24,7 +44,7 @@ earlier choices, the commit messages (`git log`) are the record.
   cards were Claude Code's own permission prompts on the owner's own turn,
   not the hold on colleagues' turns; those cards offered only Allow once.
   (Some came on a turn the owner typed in the terminal while a room turn ran:
-  the plugin then counted it as a room turn. A separate bug, not fixed here.)
+  the plugin then counted it as a room turn. Fixed in 0.18.12.)
 - **Not done:** a revoke button on the web (it needs a new message from the
   server to the session); grants for Agent Chat tasks, whose calls never
   raise these cards.
