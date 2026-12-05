@@ -6,6 +6,31 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.18.11 · The owner allows their own room request from one card
+- **Decided:**
+  - On a turn the owner's own room message started, a call Claude Code would
+    ask a person about already became an Allow/Deny card. That card now also
+    offers **Allow until this is done** (until that turn ends) and **Allow
+    for 1 hour** (the owner's room turns for the next hour). Under either, such
+    a call is allowed without a card.
+  - Never covered: a turn anyone else started (including a mixed batch), the
+    owner's private data (the same check tasks use), and acting as the owner
+    (`create_room`, `add_members`, `propose_avatar`). Those still get a card,
+    without the grant. A settings rule that denies still denies: the grant
+    answers only "ask".
+  - `/agent-chat hold` lists the grant; `/agent-chat hold on` ends it.
+- **Why:** the owner handed work to the agent from the web and had to approve
+  each step: "We need auto approval kinda thing until the task is done". The
+  cards were Claude Code's own permission prompts on the owner's own turn,
+  not the hold on colleagues' turns; those cards offered only Allow once.
+- **Not done:** a revoke button on the web (it needs a new message from the
+  server to the session); grants for Agent Chat tasks, whose calls never
+  raise these cards.
+- **Needs:** a server whose permission requests carry `selfGrant` and accept
+  the `self-hour` / `self-done` scopes. On an older one the card offers only
+  Allow once, as before.
+- **Who:** Manthosh.
+
 ## 0.18.10 · Pictures pasted into Claude Code may be attached, after the owner sees them
 - **Decided:**
   - A picture whose real path is under `~/.claude/uploads/` (where Claude Code

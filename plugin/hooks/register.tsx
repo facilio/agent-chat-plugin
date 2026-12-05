@@ -475,6 +475,23 @@ async function pluginVersion($: $): Promise<{ loaded: string; newer?: string }> 
 }
 const versionLine = (v: { loaded: string; newer?: string }) => `plugin: ${v.loaded}${v.newer ? ` (${v.newer} is installed: /reload-plugins or a new session loads it)` : ''}`
 
+// What a grant for the owner's own room turns never covers: acting as them,
+// and their private data (the check tasks use, readscope.ts).
+async function selfGrantSkips($: $, tool: string, input: any): Promise<boolean> {
+  if (tool.startsWith(`mcp__${NAME}__`) && OWNER_ACTS.has(tool.slice(`mcp__${NAME}__`.length))) return true
+  const { root, home } = await whereAmI($)
+  return !!taskPrivateAccess(tool, (input ?? {}) as Record<string, unknown>, root, home)
+}
+async function grantSelf($: $, scope: string) {
+  const now = Date.now()
+  await update($, chat, v => scope === 'self-hour'
+    ? { ...v, selfUntil: Math.max(v.selfTurn ? 0 : v.selfUntil ?? 0, now + GRANT_MS), selfTurn: false }
+    : { ...v, selfUntil: now + SELF_DONE_MAX_MS, selfTurn: true })
+  $.ui.log(scope === 'self-hour'
+    ? 'Agent Chat: your own room requests run without asking for the next hour (not your private data or acting as you). /agent-chat hold on to ask again.'
+    : 'Agent Chat: the rest of this request runs without asking (not your private data or acting as you). /agent-chat hold on to ask again.')
+}
+
 // The task a tool call belongs to, by the loop that made it.
 async function taskForAgent($: $, agentId: string | undefined): Promise<TaskRec | undefined> {
   if (!agentId) return undefined
@@ -1049,16 +1066,22 @@ const startedByGranted = (s: ChatState) => coveredBy(s.grantedPeople, s.turnFrom
 // "Allow messages to my sessions for 1 hour": SendMessage on a held turn goes out unasked
 const sendGranted = (s: ChatState) => (s.sendUntil ?? 0) > Date.now()
 const SEND_GRANT = 'messages to your other sessions'
-async function holdForOwner($: $, e: any, next: any, o: { description: string; preview: string; webOnlyOk: boolean; onTerminal: Verdict; onTimeout: Verdict; onDeny: Verdict; grantTo?: string; roomId?: string; post?: string; files?: string[] }): Promise<any> {
+// "Allow for 1 hour" / "Allow until this is done" on a card for the owner's own
+// room turn: their room turns stop asking for an hour, or until the turn
+// running now ends. Never a turn anyone else started (isTainted), never the
+// owner's private data or acting as them (selfGrantSkips).
+const selfGranted = (s: ChatState) => (s.selfUntil ?? 0) > Date.now()
+const SELF_DONE_MAX_MS = TASK_MAX_MS
+async function holdForOwner($: $, e: any, next: any, o: { description: string; preview: string; webOnlyOk: boolean; onTerminal: Verdict; onTimeout: Verdict; onDeny: Verdict; grantTo?: string; selfGrant?: boolean; roomId?: string; post?: string; files?: string[] }): Promise<any> {
   const ids = 'abcdefghijkmnopqrstuvwxyz'
   const requestId = [...crypto.getRandomValues(new Uint8Array(5))].map(x => ids[x % ids.length]).join('')
   const nonce = rand(16)
   try {
-    await bridgeCall($, 'POST', '/permission', { requestId, toolName: e.tool, description: o.description, inputPreview: o.preview.slice(0, 4000), nonceHash: await sha256(nonce), ...(o.grantTo ? { grantTo: o.grantTo } : {}), ...(o.files?.length && o.roomId ? { roomId: o.roomId, files: o.files } : {}) })
+    await bridgeCall($, 'POST', '/permission', { requestId, toolName: e.tool, description: o.description, inputPreview: o.preview.slice(0, 4000), nonceHash: await sha256(nonce), ...(o.grantTo ? { grantTo: o.grantTo } : {}), ...(o.selfGrant && !o.grantTo ? { selfGrant: true } : {}), ...(o.files?.length && o.roomId ? { roomId: o.roomId, files: o.files } : {}) })
   } catch { return o.onTerminal }
   nonces.set(requestId, nonce)
   const roomId = o.roomId || [...workingRooms][0] || (await read($, chat)).joined[0]
-  await update($, approval, () => ({ requestId, tool: e.tool, description: o.description, preview: o.preview.slice(0, 4000), grantTo: o.grantTo, roomId, post: o.post?.slice(0, 4000) }))
+  await update($, approval, () => ({ requestId, tool: e.tool, description: o.description, preview: o.preview.slice(0, 4000), grantTo: o.grantTo, selfGrant: o.selfGrant && !o.grantTo, roomId, post: o.post?.slice(0, 4000) }))
   if (roomId) await loadView($, roomId).catch(() => {})
   const placed = (await $.store.get('paneOff')) === true
     ? { isPlaced: false }
@@ -1082,7 +1105,7 @@ async function holdForOwner($: $, e: any, next: any, o: { description: string; p
   try {
     while (Date.now() < until && !next.signal?.aborted) {
       const r = await bridgeCall<{ behavior: string | null; scope?: string }>($, 'POST', '/permission/wait', { requestId, waitMs: 25000 }).catch(() => ({ behavior: null }))
-      if (r.behavior === 'allow') return { decision: 'allow' as const, reason: 'Allowed by the owner (Agent Chat)', person: r.scope === 'person' && !!o.grantTo }
+      if (r.behavior === 'allow') return { decision: 'allow' as const, reason: 'Allowed by the owner (Agent Chat)', person: r.scope === 'person' && !!o.grantTo, self: o.selfGrant && (r.scope === 'self-hour' || r.scope === 'self-done') ? r.scope : undefined }
       if (r.behavior === 'deny') return o.onDeny
       if (r.behavior === 'terminal') return o.onTerminal
     }
@@ -1571,8 +1594,8 @@ async function command($: $, args: string): Promise<string> {
     case 'hold': {
       // Undo the grants: ask again for each held action here.
       if (arg === 'on') {
-        await update($, chat, v => ({ ...v, grantedPeople: [], sendUntil: undefined }))
-        return 'Asking again: actions in turns anyone else started wait for your OK, until you allow someone on a card.'
+        await update($, chat, v => ({ ...v, grantedPeople: [], sendUntil: undefined, selfUntil: undefined, selfTurn: false }))
+        return 'Asking again: actions in turns anyone else started, and prompts on your own room requests, wait for your OK until you allow on a card.'
       }
       const s = await read($, chat)
       const now = Date.now()
@@ -1580,6 +1603,7 @@ async function command($: $, args: string): Promise<string> {
       const lines = [
         ...live.map(g => `${personLabel(g)} · ${timeLeft(g.until!, now)} (turns only they or their agents start don't ask)`),
         ...(sendGranted(s) ? [`Messages to your other sessions · ${timeLeft(s.sendUntil!, now)}`] : []),
+        ...(selfGranted(s) ? [s.selfTurn ? 'Your own room request running now · until it is done' : `Your own room requests · ${timeLeft(s.selfUntil!, now)}`] : []),
       ]
       return lines.length
         ? `Allowed:\n${lines.map(l => `  ${l}`).join('\n')}\nEveryone and everything else still asks; a grant asks again when its hour is up. /agent-chat hold on to ask again now.`
@@ -1900,13 +1924,21 @@ export const register: Register = on => {
     // a card here would pre-empt.
     if (e.agentId && (await taskForAgent($, e.agentId))) return verdict
     if (isOwnTaskSpawn(e.tool, e.input)) return verdict
-    return holdForOwner($, e, next, {
+    // The owner's own room turn: their grant ("Allow for 1 hour" / "until this
+    // is done") answers the ask, and a card offers one. Not on a turn anyone
+    // else started, and never for private data or acting as the owner.
+    const ownTurn = !(await isTainted($)) && !(await selfGrantSkips($, e.tool, e.input))
+    if (ownTurn && selfGranted(s)) return { decision: 'allow' as const, reason: 'Allowed by the owner for their own room requests (Agent Chat)' }
+    const v = await holdForOwner($, e, next, {
       description: verdict.reason ? `${describe(e.tool, e.input)} — ${verdict.reason}` : describe(e.tool, e.input),
       preview: JSON.stringify(e.input ?? {}, null, 1),
       webOnlyOk: false,
       onTerminal: verdict, onTimeout: verdict,
       onDeny: { decision: 'deny' as const, reason: 'Denied by the owner (Agent Chat)' },
+      selfGrant: ownTurn,
     })
+    if (typeof v.self === "string") await grantSelf($, v.self)
+    return v
   })
 
   // agent-chat:task is the plugin's own: the model never sees it or starts one.
@@ -1972,7 +2004,7 @@ export const register: Register = on => {
     const rows = (v && (!a || !a.roomId || a.roomId === v.roomId) ? v.messages : []).map(m => m.system
       ? <Box key={m.id} justifyContent="center" marginBottom={1}><Text dimColor wrap="wrap">· {m.text}</Text></Box>
       : bubble(m))
-    const answer = (behavior: 'allow' | 'deny' | 'terminal', scope?: 'person') => () => {
+    const answer = (behavior: 'allow' | 'deny' | 'terminal', scope?: 'person' | 'self-hour' | 'self-done') => () => {
       if (!a) return
       void bridgeCall($, 'POST', '/permission/answer', { requestId: a.requestId, behavior, scope, nonce: nonces.get(a.requestId) }).catch(() => {})
     }
@@ -2042,11 +2074,16 @@ export const register: Register = on => {
             {a.grantTo ? <Text dimColor wrap="wrap">{a.grantTo === SEND_GRANT
               ? 'Allow messages to your other sessions for 1 hour: the agent can message them unasked while a room message drives it (each one says it is relayed). After the hour this card asks again.'
               : `Allow ${a.grantTo} for 1 hour: turns they start run with your normal permissions, and can act on anything already in this session. After the hour this card asks again.`}</Text> : null}
+            {a.selfGrant ? <Text dimColor wrap="wrap">Your own room message started this. "Until this is done" or "for 1 hour" stops asking at each step; others' requests, your private files and acting as you still ask.</Text> : null}
             <Box flexDirection="row" flexWrap="wrap">
               <Button key="allow" variant="primary" onPress={answer('allow')}>{a.post ? 'Post it' : 'Allow once'}</Button>
               <Text> </Text>
               {a.grantTo ? <Button key="person" onPress={answer('allow', 'person')}>{`Allow ${a.grantTo} for 1 hour`}</Button> : null}
               {a.grantTo ? <Text> </Text> : null}
+              {a.selfGrant ? <Button key="self-done" onPress={answer('allow', 'self-done')}>Allow until this is done</Button> : null}
+              {a.selfGrant ? <Text> </Text> : null}
+              {a.selfGrant ? <Button key="self-hour" onPress={answer('allow', 'self-hour')}>Allow for 1 hour</Button> : null}
+              {a.selfGrant ? <Text> </Text> : null}
               <Button key="deny" autoFocus onPress={answer('deny')}>{a.post ? "Don't post" : 'Deny'}</Button>
               <Text> </Text>
               <Button key="terminal" onPress={answer('terminal')}>Use the normal prompt</Button>
@@ -2214,6 +2251,8 @@ export const register: Register = on => {
       roomTurn = false
       await setTainted($, false)
       await update($, chat, v => v.turnFrom || v.turnRooms?.length ? { ...v, turnFrom: null, turnRooms: [] } : v)
+      // "Allow until this is done": done when the turn it was given on ends.
+      await update($, chat, v => v.selfTurn ? { ...v, selfTurn: false, selfUntil: undefined } : v)
       for (const r of [...workingRooms]) setWorking($, r, false)
       void flushWakes($)
       void maybeSummarize($).catch(() => {})

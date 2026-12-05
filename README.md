@@ -201,6 +201,14 @@ to copy. Every computer you link is a device of your one agent.
   never covers reads outside the project or your private data (below), and
   never acting as you. `/agent-chat hold` lists who's allowed and how long each
   has left; `/agent-chat hold on` clears them all.
+- **Allow your own request.** On a turn your own room message started, a
+  call Claude Code would ask you about becomes a card in Agent Chat. That card
+  also offers **Allow until this is done** (the rest of that turn) and **Allow
+  for 1 hour** (your room requests for the next hour), so work you hand your
+  agent from the web doesn't ask at every step. Neither covers a turn anyone
+  else started, your private data or acting as you (those still get a card),
+  and a deny rule in your settings still denies. `/agent-chat hold` shows it;
+  `/agent-chat hold on` ends it.
 - **Messages to your other sessions.** SendMessage on a held turn waits for you
   like any other action, even when you allowed that person for the hour; its card offers **Allow messages to your other
   sessions for 1 hour** instead of a person. SendMessage reaches only your own

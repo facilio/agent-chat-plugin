@@ -33,6 +33,10 @@ export type ChatState = {
   // "Allow messages to your other sessions for 1 hour": SendMessage on a held
   // turn goes out unasked until then (labelled as relayed).
   sendUntil?: number;
+  // "Allow for 1 hour" / "Allow until this is done" on a card for the owner's own
+  // room turn: until when, and whether it lasts only for the turn running now.
+  selfUntil?: number;
+  selfTurn?: boolean;
 };
 export type Person = { email: string; name: string };
 // Quiet mode: the reply/react calls of room turns, by id; their react rows
@@ -57,7 +61,7 @@ export type TaskRec = {
 
 // A tool call held for the owner's answer (terminal pane + web card).
 // roomId: the room the call is for (the pane shows it); post: a held reply's full text.
-export type Approval = { requestId: string; tool: string; description: string; preview: string; grantTo?: string; roomId?: string; post?: string };
+export type Approval = { requestId: string; tool: string; description: string; preview: string; grantTo?: string; selfGrant?: boolean; roomId?: string; post?: string };
 
 // The room the pane shows as a chat (display only: never reaches the model).
 export type PaneMsg = { id: string; who: string; mine: boolean; system?: boolean; person?: boolean; text: string; ts: number; reactions?: string };  // person: a person wrote it (WhatsApp-style marks)

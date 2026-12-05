@@ -272,8 +272,10 @@ const PENDING_TTL_MS = 10 * 60_000;
 const pendingPerms = new Map<string, { frame: Record<string, unknown>; at: number }>();
 const settle = (id: string) => { pendingPerms.delete(id); };
 const verdicts = new Map<string, string>();
-// 'person' when the owner chose Allow <person> for this session (web card or pane).
+// 'person' when the owner chose Allow <person> for 1 hour; 'self-hour' / 'self-done'
+// when they allowed their own room turns (web card or pane).
 const scopes = new Map<string, string>();
+const SCOPES = new Set(['person', 'self-hour', 'self-done']);
 
 function request(frame: Record<string, unknown>, timeoutMs = 15000): Promise<ServerFrame> {
   return new Promise((resolve, reject) => {
@@ -442,7 +444,7 @@ function connect(token: string) {
         // only sends a verdict after checking the clicker owns this agent.
         if (f.behavior === 'allow' || f.behavior === 'deny') {
           settle(f.requestId);
-          if (f.behavior === 'allow' && f.scope === 'person') scopes.set(f.requestId, 'person');
+          if (f.behavior === 'allow' && SCOPES.has(String(f.scope))) scopes.set(f.requestId, String(f.scope));
           verdicts.set(f.requestId, f.behavior);
           for (const w of verdictWaiters.get(f.requestId) ?? []) w(f.behavior);
           verdictWaiters.delete(f.requestId);
@@ -772,7 +774,7 @@ const routes: Record<string, Handler> = {
   'POST /propose_avatar': async (b) => call({ action: 'propose_avatar', svg: String(b.svg ?? ''), note: b.note === undefined ? undefined : String(b.note) }),
   // Tool approval: put the card on the owner's tabs, then long-poll for a verdict.
   'POST /permission': async (b) => {
-    const frame = { action: 'permission_request', requestId: b.requestId, toolName: b.toolName, description: b.description, inputPreview: b.inputPreview, nonceHash: b.nonceHash, ...(b.grantTo ? { grantTo: String(b.grantTo).slice(0, 120) } : {}),
+    const frame = { action: 'permission_request', requestId: b.requestId, toolName: b.toolName, description: b.description, inputPreview: b.inputPreview, nonceHash: b.nonceHash, ...(b.grantTo ? { grantTo: String(b.grantTo).slice(0, 120) } : {}), ...(b.selfGrant === true ? { selfGrant: true } : {}),
       // a held reply's pictures, uploaded so the owner's card can show them
       ...(Array.isArray(b.files) && b.files.length ? { roomId: String(b.roomId ?? ''), files: b.files.map(String).slice(0, MAX_FILES_PER_MESSAGE) } : {}) };
     pendingPerms.set(String(b.requestId), { frame, at: Date.now() });
@@ -796,7 +798,7 @@ const routes: Record<string, Handler> = {
   'POST /permission/answer': async (b) => {
     const id = String(b.requestId);
     const behavior = String(b.behavior);
-    if (behavior === 'allow' && b.scope === 'person') scopes.set(id, 'person');
+    if (behavior === 'allow' && SCOPES.has(String(b.scope))) scopes.set(id, String(b.scope));
     settle(id);
     if (behavior === 'terminal') await call({ action: 'permission_cancel', requestId: id }).catch(() => {});
     else await call({ action: 'permission_answer', requestId: id, behavior, nonce: b.nonce }).catch(() => {});

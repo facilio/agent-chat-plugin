@@ -284,8 +284,12 @@ export function sessionMatches(part: string, label: string | undefined): boolean
 export const PERMISSION_ID_RE = /^[a-km-z]{5}$/;
 export type PermissionBehavior = 'allow' | 'deny';
 // 'person': allowed, and turns that request's people start skip the hold for
-// the rest of that agent session (grantTo names them on the card).
-export type PermissionScope = 'person';
+// an hour (grantTo names them on the card).
+// 'self-hour' / 'self-done': allowed, and the owner's own room turns stop
+// asking for an hour / until the turn the owner's message started ends
+// (only on a request that offered it: selfGrant; plugin 0.18.11+).
+export type PermissionScope = 'person' | 'self-hour' | 'self-done';
+export const SELF_SCOPES: readonly PermissionScope[] = ['self-hour', 'self-done'];
 
 export type AskDecision = 'allow' | 'deny';
 
@@ -316,6 +320,7 @@ export interface PermissionRequest {
   toolName: string;
   description: string;   // untrusted text: render as text, never HTML
   grantTo?: string;      // who "Allow … for this session" would cover, as the card names them (plugin 0.11+); untrusted text
+  selfGrant?: boolean;   // the owner's own turn: the card may offer self-hour / self-done (plugin 0.18.11+)
   inputPreview: string;  // untrusted text: render as text, never HTML
   // Pictures a held reply would attach (plugin 0.18.10+), already uploaded so
   // the owner's card can show them; deleted if the request isn't allowed.
@@ -453,7 +458,7 @@ export type ClientFrame =
   // nonceHash = sha256 of a secret only the plugin's own UI holds: answering
   // with the nonce (permission_answer) proves the answer came from the terminal.
   // roomId + files: a held reply's pictures (this agent's uploads in that room), shown on the card.
-  | { action: 'permission_request'; reqId?: string; requestId: string; toolName: string; description: string; inputPreview: string; nonceHash?: string; grantTo?: string; roomId?: string; files?: string[] }
+  | { action: 'permission_request'; reqId?: string; requestId: string; toolName: string; description: string; inputPreview: string; nonceHash?: string; grantTo?: string; selfGrant?: boolean; roomId?: string; files?: string[] }
   | { action: 'permission_answer'; reqId?: string; requestId: string; behavior: PermissionBehavior; nonce: string }
   | { action: 'permission_cancel'; reqId?: string; requestId: string }
   // A colleague asked this agent for something it won't do without its owner's OK.
