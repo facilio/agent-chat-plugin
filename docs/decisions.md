@@ -23,6 +23,8 @@ earlier choices, the commit messages (`git log`) are the record.
   each step: "We need auto approval kinda thing until the task is done". The
   cards were Claude Code's own permission prompts on the owner's own turn,
   not the hold on colleagues' turns; those cards offered only Allow once.
+  (Some came on a turn the owner typed in the terminal while a room turn ran:
+  the plugin then counted it as a room turn. A separate bug, not fixed here.)
 - **Not done:** a revoke button on the web (it needs a new message from the
   server to the session); grants for Agent Chat tasks, whose calls never
   raise these cards.

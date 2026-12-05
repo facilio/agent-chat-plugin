@@ -484,6 +484,8 @@ async function selfGrantSkips($: $, tool: string, input: any): Promise<boolean> 
 }
 async function grantSelf($: $, scope: string) {
   const now = Date.now()
+  // "until this is done" answered after its turn ended would arm the next one
+  if (scope === 'self-done' && !busy) return
   await update($, chat, v => scope === 'self-hour'
     ? { ...v, selfUntil: Math.max(v.selfTurn ? 0 : v.selfUntil ?? 0, now + GRANT_MS), selfTurn: false }
     : { ...v, selfUntil: now + SELF_DONE_MAX_MS, selfTurn: true })
