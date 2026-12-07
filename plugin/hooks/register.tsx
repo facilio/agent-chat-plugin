@@ -228,6 +228,13 @@ async function ensureBridge($: $): Promise<void> {
     pick('AGENT_CHAT_WEB_URL', await $.env.get('AGENT_CHAT_WEB_URL').catch(() => undefined))
     pick('AGENT_CHAT_NO_BROWSER', await $.env.get('AGENT_CHAT_NO_BROWSER').catch(() => undefined))
     pick('AGENT_CHAT_STATE_DIR', await $.env.get('AGENT_CHAT_STATE_DIR').catch(() => undefined))
+    // Behind a proxy (a cloud session), the bridge goes through it: passed on
+    // by name, and NODE_USE_ENV_PROXY makes the bridge's fetch use it too.
+    pick('HTTPS_PROXY', await $.env.get('HTTPS_PROXY').catch(() => undefined))
+    pick('https_proxy', await $.env.get('https_proxy').catch(() => undefined))
+    pick('NO_PROXY', await $.env.get('NO_PROXY').catch(() => undefined))
+    pick('no_proxy', await $.env.get('no_proxy').catch(() => undefined))
+    if (env.HTTPS_PROXY || env.https_proxy) env.NODE_USE_ENV_PROXY = '1'
     const child = $.process.spawn({
       argv: ['node', `${$.plugin.root}/dist/bridge.cjs`],
       env,

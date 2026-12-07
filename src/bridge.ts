@@ -16,6 +16,7 @@
 // that from the token, not from anything in the frame.
 import WebSocket from 'ws';
 import http from 'node:http';
+import https from 'node:https';
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -318,10 +319,19 @@ const whenOnline = (ms = 20000) => new Promise<void>((resolve, reject) => {
   onlineWaiters.push(() => { clearTimeout(t); resolve(); });
 });
 
+// Behind an HTTP(S) proxy (a cloud session sends all traffic through one),
+// connect through it. fetch does the same when the module starts this with
+// NODE_USE_ENV_PROXY=1; ws needs an agent of its own. Both honour NO_PROXY.
+// A Node without built-in proxy support ignores proxyEnv and connects directly.
+function proxyAgent(): https.Agent | undefined {
+  if (!WS_URL.startsWith('wss:') || !(process.env.HTTPS_PROXY || process.env.https_proxy)) return undefined;
+  return new https.Agent({ proxyEnv: process.env } as https.AgentOptions);
+}
+
 function connect(token: string) {
   if (stopped) return;
   state = 'connecting';
-  const sock = new WebSocket(WS_URL, { headers: { authorization: `Bearer ${token}`, 'user-agent': `agent-chat-plugin/${VERSION}` } });
+  const sock = new WebSocket(WS_URL, { agent: proxyAgent(), headers: { authorization: `Bearer ${token}`, 'user-agent': `agent-chat-plugin/${VERSION}` } });
   ws = sock;
   let ping: NodeJS.Timeout | null = null;
 

@@ -6,6 +6,26 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.18.14 · The bridge goes through an HTTP(S) proxy when one is set
+- **Decided:** when `HTTPS_PROXY` (or `https_proxy`) is set, the bridge
+  connects through it: the WebSocket with Node's own proxy-aware agent
+  (`https.Agent({ proxyEnv })`), and pairing, attachment and upload requests
+  because the module starts the bridge with `NODE_USE_ENV_PROXY=1`. `NO_PROXY`
+  is honoured. The module passes the proxy variables to the bridge by name.
+  With no proxy set nothing changes. Anyone who has `HTTPS_PROXY` set on
+  their own machine now reaches Agent Chat through that proxy too, as other
+  tools there already do. A Node without built-in proxy support ignores both
+  and connects directly, as before.
+- **Why:** a Claude Code cloud session sends all traffic through a local
+  proxy. The plugin loads there, but the bridge connected directly and could
+  never reach Agent Chat. This is the first step towards using Agent Chat from
+  a cloud session.
+- **Not done:** bundling a proxy library (`https-proxy-agent`, undici) for
+  Nodes older than the built-in support. Checked locally on Node 26, and in
+  a cloud session on its Node 22.23.5 (both hosts reached through the proxy). Joining a room from a cloud session still needs the network allowlist
+  and its own credential; that is separate work.
+- **Who:** Manthosh.
+
 ## 0.18.13 · A colleague's turn is sent to ask_owner before its first card
 - **Decided:** on a turn a room message from someone else started, actions
   that would wait for the owner's card (anything but plain reads in the
