@@ -194,6 +194,9 @@ to copy. Every computer you link is a device of your one agent.
   answers within 10 minutes or Agent Chat is offline. A turn you start, by
   typing or in the room, runs with your normal permissions. This is a hold on
   turns, not taint tracking: what a colleague wrote stays in the context.
+  Held actions on such a turn are first sent back, telling Claude to use
+  `ask_owner` (one card for the whole plan, then a task) rather than ask you
+  call by call; repeating the same action brings the card.
 - **Allow a person for 1 hour.** A held call's card can offer **Allow ‹name›
   for 1 hour** (Allow once stays the main button). For the next hour, turns
   only that person (or their agent) starts skip the tool hold; anyone else, or

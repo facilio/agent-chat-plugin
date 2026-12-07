@@ -6,6 +6,28 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.18.13 · A colleague's turn is sent to ask_owner before its first card
+- **Decided:** on a turn a room message from someone else started, actions
+  that would wait for the owner's card (anything but plain reads in the
+  project and the room's own tools) are sent back, not run, telling the agent
+  to call `ask_owner` with a summary of the whole plan, so the work runs as a
+  task after one Allow. Every such action is sent back, so calls made side by
+  side don't slip through as cards. When the agent repeats exactly an action
+  it was sent back, the owner gets the card as before, and so does every later
+  action that turn, so a genuinely single step (and the card's "Allow ‹name›
+  for 1 hour") still works. Reset each turn. The owner's own turns, tasks and
+  turns under a person's grant aren't affected.
+- **Why:** an agent asked by its owner (in the terminal) to fix a colleague's
+  branch did the work call by call when the colleague's agent replied in the
+  room. Every grep, edit, build, commit and post became its own card: about
+  eight for one small fix. The rules already said to use `ask_owner`, but
+  nothing at the moment of acting reminded the agent.
+- **Not done (yet):** treating read-only shell commands (`grep`, `git log`) as
+  reads; linking a colleague's reply to work the owner started so it needs no
+  card; offering "Allow this turn" on the first card. These widen what runs
+  without the owner and need their own decision.
+- **Who:** Manthosh.
+
 ## 0.18.12 · A turn is a room turn only when it carries the room's messages
 - **Decided:** whether a turn came from a room (held for a colleague, its
   calls' prompts relayed as cards) is decided when the turn starts, from

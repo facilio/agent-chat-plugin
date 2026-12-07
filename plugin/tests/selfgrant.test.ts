@@ -154,3 +154,35 @@ test("room text that matches no batch (a hook rewrote it) is still held, with no
   expect(env.get('chat').tainted).toBe(true)
   expect(env.get('chat').turnFrom).toBeNull()
 })
+
+test("a colleague's turn: held actions are sent back with 'use ask_owner' until one is repeated, which gets the card (0.18.13)", async ($, on) => {
+  const env = setup(on, { trusted: false })
+  on('tool.call', () => ({ result: 'ran' }))
+  await roomTurn($, env)
+  env.answer.behavior = 'allow'
+  const nudge = (r: any) => String(r.deny ?? r.text ?? '').includes('ask_owner')
+  // calls made side by side are all sent back
+  expect(nudge(await $.tool.call({ tool: 'Bash', command: 'npm run build', tool_use_id: 'c1' } as any))).toBe(true)
+  expect(nudge(await $.tool.call({ tool: 'Edit', file_path: 'a.css', old_string: 'x', new_string: 'y', tool_use_id: 'c2' } as any))).toBe(true)
+  expect(perms(env.calls)).toHaveLength(0)
+  // a read inside the project isn't sent back
+  expect(nudge(await $.tool.call({ tool: 'Read', file_path: '/Users/me/work/app/a.ts', tool_use_id: 'c3' } as any))).toBe(false)
+  // the same call again: the owner gets a card, and so does the next one
+  expect(nudge(await $.tool.call({ tool: 'Bash', command: 'npm run build', tool_use_id: 'c4' } as any))).toBe(false)
+  expect(nudge(await $.tool.call({ tool: 'Bash', command: 'git push', tool_use_id: 'c5' } as any))).toBe(false)
+  expect(perms(env.calls)).toHaveLength(2)
+  // the next colleague's turn sends back again
+  await $.turn.complete({ answer: '' } as any)
+  await $.turn.start({ text: 'again <agent-chat room_id="rm_1">\nmore\n</agent-chat>', turnId: 'turn-2' } as any)
+  expect(nudge(await $.tool.call({ tool: 'Bash', command: 'git push', tool_use_id: 'c6' } as any))).toBe(true)
+})
+
+test("the owner's own room turn isn't sent to ask_owner, even after it read the room's history", async ($, on) => {
+  const env = setup(on, { trusted: true })
+  on('tool.call', () => ({ result: 'ran' }))
+  await roomTurn($, env)
+  env.answer.behavior = 'allow'
+  await $.tool.call({ tool: 'mcp__agent-chat__read_history', room_id: 'rm_1', tool_use_id: 'o0' } as any)
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'npm run build', tool_use_id: 'o1' } as any)
+  expect(String(r.deny ?? '')).not.toContain('ask_owner')
+})
