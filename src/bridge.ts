@@ -278,10 +278,19 @@ const verdicts = new Map<string, string>();
 const scopes = new Map<string, string>();
 const SCOPES = new Set(['person', 'self-hour', 'self-done']);
 
+// The link itself, not just "open the link": in a cloud session (or anywhere
+// the terminal line and notification aren't seen) the agent's reply is the
+// only place the person can get it from.
+function notLinked(): string {
+  return pairing
+    ? `This computer isn't linked to Agent Chat yet. Give your user this link to open, signed in, and click Link: ${pairing.url} (code ${pairing.code}). Then retry.`
+    : 'Waiting for this computer to be linked to Agent Chat; /agent-chat status shows the link.';
+}
+
 function request(frame: Record<string, unknown>, timeoutMs = 15000): Promise<ServerFrame> {
   return new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== WebSocket.OPEN || state !== 'online') {
-      reject(new Error(stopped ?? (state === 'pairing' ? 'Waiting for you to link this computer (open the link)' : 'Not connected to Agent Chat right now; retry in a few seconds')));
+      reject(new Error(state === 'pairing' ? notLinked() : stopped ?? 'Not connected to Agent Chat right now; retry in a few seconds'));
       return;
     }
     const reqId = `r${++reqSeq}`;
@@ -315,7 +324,7 @@ const deadline = (ms = BRIDGE_DEADLINE_MS) => {
 let onlineWaiters: Array<() => void> = [];
 const whenOnline = (ms = 20000) => new Promise<void>((resolve, reject) => {
   if (state === 'online') { resolve(); return; }
-  const t = setTimeout(() => reject(new Error(stopped ?? 'Not connected to Agent Chat yet')), ms);
+  const t = setTimeout(() => reject(new Error(state === 'pairing' ? notLinked() : stopped ?? 'Not connected to Agent Chat yet')), ms);
   onlineWaiters.push(() => { clearTimeout(t); resolve(); });
 });
 

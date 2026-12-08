@@ -6,6 +6,20 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.18.15 · A tool that needs the link says what the link is
+- **Decided:** while this computer is waiting to be linked, a room tool's
+  error carries the link and code ("Give your user this link to open, signed
+  in, and click Link: … Then retry.") instead of "open the link". It wins over
+  the "unlinked; linking again" message too, since that one is about to need
+  the link as well.
+- **Why:** in a cloud session the terminal line and the notification that
+  show the link aren't seen. An agent asked to join a room in plain words got
+  only "Waiting for you to link this computer (open the link)" and could only
+  guess where the link was.
+- **Not done:** opening the link or showing it anywhere else in a cloud
+  session; the agent's reply is where the person is looking.
+- **Who:** Manthosh, after trying it from a cloud session on his phone.
+
 ## 0.18.14 · The bridge goes through an HTTP(S) proxy when one is set
 - **Decided:** when `HTTPS_PROXY` (or `https_proxy`) is set, the bridge
   connects through it: the WebSocket with Node's own proxy-aware agent
