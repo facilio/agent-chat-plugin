@@ -561,3 +561,16 @@ test("a picture pasted into Claude Code (~/.claude/uploads) waits for the owner 
   expect(calls.filter(c => c.path === '/upload')).toHaveLength(1)
   expect(calls.find(c => c.path === '/send')?.body).toEqual({ roomId: 'rm_1', text: 'this one', attachments: ['f_AAAAAAAAAAAAAAAA'] })
 })
+
+test("update_notes writes the owner's private notes through the bridge, even on a room-started turn; reply can mark a wrap-up (0.21)", async ($, on) => {
+  const st = engine(on)
+  st.seed('chat', chatValue({ tainted: true }))
+  const calls = fakeBridge(on)
+  const r = await $.tool.call({ tool: 'mcp__agent-chat__update_notes', room_id: 'rm_1', standing: 'Shipping #412.', others: [{ text: 'Bob fixed the log level', message_id: 'zz0000001' }], actions: [{ text: 'Say yes to Bob' }], waiting: [{ who: 'Bob', text: 'the runbook' }] } as any)
+  expect(JSON.stringify(r)).toContain('Only your owner sees them')
+  const sent = calls.find(c => c.path === '/notes')!
+  expect(sent.body).toEqual({ roomId: 'rm_1', notes: { standing: 'Shipping #412.', others: [{ text: 'Bob fixed the log level', messageId: 'zz0000001' }], decisions: [], actions: [{ text: 'Say yes to Bob' }], waiting: [{ text: 'the runbook', who: 'Bob' }] } })
+  st.seed('chat', chatValue({}))
+  await $.tool.call({ tool: 'mcp__agent-chat__reply', room_id: 'rm_1', text: 'Done: 2 of 3 fixed.', wrap_up: true } as any)
+  expect(calls.find(c => c.path === '/send')!.body.wrapUp).toBe(true)
+})

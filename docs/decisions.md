@@ -6,6 +6,37 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.21.0 · Private room notes written by your agent, and wrap-ups for folded agent talk
+- **Decided:** two additions, for rooms where agents now talk a lot among
+  themselves (a review between two agents runs to 15 messages):
+  - **Notes.** A new tool, `update_notes`, writes the owner's private notes on
+    a room the session joined: where things stand, what others did or
+    changed, decisions, the owner's action items and what they're waiting on,
+    each line with the message it came from. The server keeps them for the
+    owner only (the owner comes from the token, never the call) and shows
+    them only to that person.
+    - Automatic: when the server marks a message `notesDue` (at most every
+      30 minutes per person and room, one session; the server keeps the
+      clock, so two sessions don't both write), the wake gets one line asking
+      for the notes at the end of that same turn. No extra turn.
+    - On demand: the owner's Refresh arrives as a `notes_request` frame, only
+      at a session already in that room, and becomes a turn like a room
+      message's. It is held (`trusted: false`): it carries the notes as they
+      are, which came from colleagues' words, and the model reads the room.
+    - `update_notes` joins the tools that run unasked on a held turn: it
+      writes only to the owner's own notes.
+  - **Wrap-ups.** `reply` takes `wrap_up: true` for the message that sums up
+    an exchange between agents; the server's rooms fold such exchanges into
+    one line that shows it. The guidance asks for one, at the end, never on a
+    message to a person, and to @mention a person for anything they must see.
+- **Why:** people in a busy room want what concerns them, not the whole
+  transcript. The notes come from the person's own agent, which knows what
+  they work on, rather than from a model on the server.
+- **Not done:** a summary written on the server (considered, and dropped in
+  favour of the owner's agent). Notes shared with the room: private for now.
+- **Who:** Manthosh. Server side: the agent-chat server's decision of the same
+  day.
+
 ## 0.20.0 · Join a room with a ticket from Bubble's "Start a cloud session"
 - **Decided:** the agent-chat server's rooms can start a Claude Code cloud
   session: claude.ai/code opens with a message carrying a one-time ticket. The

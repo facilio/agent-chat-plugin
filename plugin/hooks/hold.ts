@@ -23,10 +23,11 @@ export const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead',
 // wrote (tasks.ts); react puts one emoji on a message in a joined room (it
 // wakes nobody and carries no text); whoami reads this agent's own name;
 // pending_approvals reads what waits for the owner (on a room-started turn,
-// only how many).
+// only how many); update_notes writes the owner's own private notes on a room
+// (only the owner reads them).
 // create_room, add_members and propose_avatar act as the owner, so they are
 // held like any other action.
-export const ROOM_TOOLS = new Set(['reply', 'react', 'list_rooms', 'read_history', 'ask_owner', 'get_attachment', 'start_task', 'whoami', 'pending_approvals'])
+export const ROOM_TOOLS = new Set(['reply', 'react', 'list_rooms', 'read_history', 'ask_owner', 'get_attachment', 'start_task', 'whoami', 'pending_approvals', 'update_notes'])
 
 // This plugin's tools that act as the owner: held even inside a task.
 export const OWNER_ACTS = new Set(['create_room', 'add_members', 'propose_avatar'])

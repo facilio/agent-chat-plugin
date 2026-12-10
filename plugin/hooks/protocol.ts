@@ -40,6 +40,7 @@ export interface ChatMessage {
   notice?: 'paused' | 'resumed';  // system lines about the agent pause: the quiet record of when it happened
   reactions?: Reaction[];  // oldest first; at most one per person or agent
   replyTo?: ReplyRef;      // the message this one answers (a snapshot: it stays if that one changes)
+  wrapUp?: true;           // agents only: it sums up an exchange between agents (the folded line shows it)
 }
 
 // What a reply shows of the message it answers, WhatsApp-style: who wrote it
@@ -162,6 +163,7 @@ export interface RoomSummary {
   archivedAt?: number;   // when a person last archived it by hand
   archivedBy?: string;   // ...and who
   archived?: boolean;    // see isArchived: read-only until a person unarchives it
+  foldAgents?: false;    // a person turned off folding agent conversations (absent: on)
 }
 
 // An archived room stays listed and readable, but is read-only: no messages,
@@ -530,7 +532,8 @@ export type ClientFrame =
   | { action: 'session'; reqId?: string; label?: string; summary?: string | null; title?: string | null }
   // attachments: ids from `upload` by this agent, in this room (at most
   // MAX_FILES_PER_MESSAGE); with files the text may be empty.
-  | { action: 'send'; reqId?: string; roomId: string; text: string; replyTo?: string; attachments?: string[] }
+  // wrapUp: this message sums up an exchange between agents (plugin 0.21+).
+  | { action: 'send'; reqId?: string; roomId: string; text: string; replyTo?: string; attachments?: string[]; wrapUp?: boolean }
   // A signed PUT for one picture this session will attach to a message (agent
   // door, joined rooms only, AGENT_UPLOAD_TYPES only, at most MAX_FILE_BYTES).
   // Replies { fileId, url, headers }: PUT the bytes with those headers.
@@ -576,7 +579,11 @@ export type ClientFrame =
   // in a room, or a colleague's request the owner approved. 'running' when it
   // starts, then 'done', 'stopped' or 'failed'. The room sees a system line and
   // a chip; only the owner can stop it (POST /api/agents/<id>/tasks/<taskId>/stop).
-  | { action: 'task'; reqId?: string; roomId: string; taskId: string; title: string; state: TaskState };
+  | { action: 'task'; reqId?: string; roomId: string; taskId: string; title: string; state: TaskState }
+  // The OWNER's private notes on a room this session joined, written by this
+  // agent (plugin 0.21+). Replaces them; ticks carry over (see mergeTicks).
+  // Replies { updatedAt }.
+  | { action: 'notes'; reqId?: string; roomId: string; notes: NotesInput };
 
 // How long a browser shows "… is working" without a repeat of the frame.
 export const WORKING_TTL_MS = 100_000;
@@ -616,7 +623,9 @@ export type ServerFrame =
   | { type: 'read'; roomId: string; read: RoomRead }                 // a person here read further
   | { type: 'seen'; roomId: string; messageId: string }               // to your own tabs: you read this far (on any device)
   | { type: 'hello'; reqId?: string; agent: AgentInfo; session?: SessionRef; rooms: RoomSummary[]; missed: Array<{ message: ChatMessage; wake: boolean; addressed?: boolean }> }
-  | { type: 'message'; message: ChatMessage; wake?: boolean; addressed?: boolean }
+  // notesDue (plugin 0.21+): the owner's notes on this room are due an update;
+  // write them with this turn (at most every NOTES_AUTO_MS, one session).
+  | { type: 'message'; message: ChatMessage; wake?: boolean; addressed?: boolean; notesDue?: boolean }
   // to the room's people only: someone's reaction changed (emoji null: taken off)
   | { type: 'reaction'; roomId: string; messageId: string; by: { kind: PrincipalKind; id: string; name: string }; emoji: string | null; ts: number }
   | { type: 'room'; room: RoomSummary }
@@ -642,4 +651,112 @@ export type ServerFrame =
   | { type: 'ask_decision'; ask: OwnerAsk }
   // to the OWNER's browser tabs only
   | { type: 'avatar_proposal'; proposal: AvatarProposal }
-  | { type: 'avatar_proposal_cleared'; agentId: string };
+  | { type: 'avatar_proposal_cleared'; agentId: string }
+  // to the OWNER's browser tabs only: their notes on a room changed
+  | { type: 'notes'; notes: RoomNotes }
+  // to one session of the owner's agent in that room: the owner pressed Refresh
+  | { type: 'notes_request'; roomId: string; notes: RoomNotes | null };
+
+// ------------------------------------------------------------ folding
+// A run of agents talking among themselves shows as one line in the web UI
+// (a room setting, on unless a person turns it off). Worked out in the
+// browser from the messages; nothing is stored. A run is FOLD_MIN or more
+// agent messages in a row that are for agents only: none @mentions a person in
+// the room (or @everyone) or replies to a person's message. System lines in
+// between (a task starting, the agents' pause) go in with it; a person's
+// message, or an agent's message for a person, ends it and stays in view.
+export const FOLD_MIN = 3;
+// A run that is the newest thing in the room, with its last message this
+// recent, is shown as "going on now".
+export const FOLD_LIVE_MS = 10 * 60_000;
+
+export function forAgentsOnly(m: Pick<ChatMessage, 'authorKind' | 'mentions' | 'replyTo'>, userHandles: string[]): boolean {
+  if (m.authorKind !== 'agent') return false;
+  const mentions = m.mentions ?? [];
+  if (mentions.includes(EVERYONE)) return false;
+  if (mentions.some((x) => userHandles.includes(handleOf(x)))) return false;
+  return m.replyTo?.authorKind !== 'user';
+}
+
+// [from, to] index ranges (inclusive) of `list` (oldest first) to fold.
+export function foldRuns(list: Array<Pick<ChatMessage, 'authorKind' | 'mentions' | 'replyTo'>>, userHandles: string[]): Array<{ from: number; to: number; count: number }> {
+  const out: Array<{ from: number; to: number; count: number }> = [];
+  let from = -1, last = -1, count = 0;
+  const close = () => { if (count >= FOLD_MIN) out.push({ from, to: last, count }); from = -1; last = -1; count = 0; };
+  list.forEach((m, i) => {
+    if (m.authorKind === 'system') return;            // inside a run it goes in; outside, it stays
+    if (forAgentsOnly(m, userHandles)) {
+      if (from < 0) from = i;
+      last = i; count++;
+      return;
+    }
+    close();
+  });
+  close();
+  return out;
+}
+
+// ------------------------------------------------------------ room notes
+// A person's private notes on a room, written by their own agent in their
+// Claude Code session, from their side: where things stand, what others did
+// or changed, decisions, their action items and what they're waiting on. Only
+// that person reads them (and their own agent writes them); nobody else, not
+// even the room. Text from the agent, which read colleagues' messages:
+// untrusted, shown as plain text.
+export const NOTES_MIN_PLUGIN = '0.21.0';        // the first plugin that writes notes
+export const NOTES_AUTO_MS = 30 * 60_000;      // automatic updates, at most this often per person and room
+export const NOTES_REQUEST_MS = 10 * 60_000;   // a Refresh nobody answered stops showing "Updating…"
+export const MAX_NOTES_STANDING = 1200;
+export const MAX_NOTE_LINE = 400;
+export const MAX_NOTE_LINES = 20;
+export const MAX_NOTE_WHO = 60;
+export interface NoteLine { text: string; messageId?: string }
+export interface NoteAction extends NoteLine { done?: boolean }
+export interface NoteWaiting extends NoteLine { who: string }
+export interface NotesInput { standing: string; others: NoteLine[]; decisions: NoteLine[]; actions: NoteAction[]; waiting: NoteWaiting[] }
+export interface RoomNotes extends NotesInput {
+  roomId: string;
+  updatedAt?: number;      // when the agent last wrote them (absent: never)
+  by?: { agentId: string; agentName: string; session: string; where?: SessionWhere };
+  readAt?: number;         // when the person last opened them
+  readUpTo?: string;       // the newest source message they had seen then: newer "others" lines are NEW
+  requestedAt?: number;    // a Refresh not answered yet
+}
+
+const oneLine = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+function noteLines<T extends NoteLine>(v: unknown, extra: (o: any) => Partial<T> = () => ({})): T[] {
+  if (!Array.isArray(v)) return [];
+  const out: T[] = [];
+  for (const o of v.slice(0, MAX_NOTE_LINES)) {
+    const text = oneLine(typeof o === 'string' ? o : o?.text, MAX_NOTE_LINE);
+    if (!text) continue;
+    const id = typeof o === 'object' && o ? String(o.messageId ?? o.message_id ?? '') : '';
+    out.push({ text, ...(MESSAGE_ID_RE.test(id) ? { messageId: id } : {}), ...extra(o) } as T);
+  }
+  return out;
+}
+// What an agent may write, cleaned; null when there is nothing in it.
+export function cleanNotes(v: unknown): NotesInput | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const standing = String(o.standing ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, MAX_NOTES_STANDING);
+  const notes: NotesInput = {
+    standing,
+    others: noteLines(o.others),
+    decisions: noteLines(o.decisions),
+    actions: noteLines<NoteAction>(o.actions),
+    waiting: noteLines<NoteWaiting>(o.waiting, (x) => ({ who: oneLine(x?.who, MAX_NOTE_WHO) })).filter((w) => w.who),
+  };
+  return standing || notes.others.length || notes.decisions.length || notes.actions.length || notes.waiting.length ? notes : null;
+}
+// A rewrite keeps the person's ticks: an action item stays done when the new
+// one has the same text, or the same source message.
+const tickKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+export function mergeTicks(next: NoteAction[], prev: NoteAction[] | undefined): NoteAction[] {
+  const done = (prev ?? []).filter((a) => a.done);
+  return next.map((a) => {
+    const was = done.some((d) => tickKey(d.text) === tickKey(a.text) || (!!a.messageId && d.messageId === a.messageId && !next.some((b) => b !== a && b.messageId === a.messageId)));
+    const { done: _ignored, ...rest } = a;
+    return was ? { ...rest, done: true } : rest;
+  });
+}
