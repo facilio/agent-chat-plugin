@@ -50,6 +50,7 @@ interface Config {
   quiet?: boolean;                     // messages not addressed to this agent take no turn (see onIncoming)
   emailHint?: string;                  // Claude Code's login, for the pairing page's warning
   cloud?: boolean;                     // a Claude Code cloud session (the chips in rooms say so)
+  sessionUrl?: string;                 // a cloud session's own claude.ai/code link (Bubble's "Open in Claude")
   noBrowser?: boolean;
 }
 
@@ -355,16 +356,25 @@ function connect(token: string) {
       session: {
         id: cfg.sessionId, label: session?.label ?? cfg.label, summary: session ? session.summary : cfg.summary, title: session ? session.title : cfg.title, rooms: [...joined],
         // Where it runs, for its chips: a cloud session, or this computer's system.
-        ...(cfg.cloud ? { env: 'cloud' } : {}), platform: process.platform,
+        ...(cfg.cloud ? { env: 'cloud' } : {}), ...(cfg.cloud && cfg.sessionUrl ? { url: cfg.sessionUrl } : {}), platform: process.platform,
       },
     }));
   });
 
   sock.on('unexpected-response', (_req, res) => {
     if (res.statusCode === 401 || res.statusCode === 403) {
-      // Unlinked or removed: don't retry the dead token, link again.
-      stopped = 'This computer was unlinked from Agent Chat; linking again.';
-      void startPairing('This computer was unlinked from Agent Chat.');
+      // A cloud session's access ended (its owner clicked End in Bubble, or 24
+      // hours unused): stop. A fresh link here would only be noise; a new cloud
+      // session (or /agent-chat connect) brings it back.
+      if (cfg.cloud) {
+        stopped = "This cloud session's Agent Chat access ended (ended in Bubble, or unused for 24 hours). Start a new cloud session from the room in Bubble, or run /agent-chat connect to link this one.";
+        try { rmSync(join(STATE_DIR, '.env'), { force: true }); } catch { /* gone */ }   // dead: /agent-chat connect pairs afresh
+        pairing = null; state = 'stopped'; status(stopped);
+      } else {
+        // Unlinked or removed: don't retry the dead token, link again.
+        stopped = 'This computer was unlinked from Agent Chat; linking again.';
+        void startPairing('This computer was unlinked from Agent Chat.');
+      }
     } else if (res.statusCode === 426) {
       stopped = 'Agent Chat needs a newer plugin: run /plugin update agent-chat@facilio.';
       state = 'stopped'; status(stopped);
@@ -482,6 +492,7 @@ function connect(token: string) {
     if (ping) clearInterval(ping);
     for (const [id, p] of pending) { clearTimeout(p.timer); pending.delete(id); p.resolve({ type: 'error', code: 'disconnected', message: 'Connection dropped; retry' }); }
     if (stopped) return;
+    if (ws !== sock) return;   // replaced (a cloud ticket brought a new token): that socket carries on
     state = 'offline'; status();
     setTimeout(() => connect(token), backoff);
     backoff = Math.min(backoff * 2, 30_000);
@@ -498,6 +509,7 @@ function connect(token: string) {
 // reloads restart it), so a click that lands meanwhile is still collected.
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let pairingActive = false;
+let pairingCancelled = false;   // a cloud ticket linked this session meanwhile
 type PendingPair = { code: string; secret: string; url: string; expiresAt: number };
 const PAIR_FILE = join(STATE_DIR, 'pairing.json');
 function loadPendingPair(): PendingPair | null {
@@ -520,9 +532,9 @@ function openBrowser(url: string) {
   try { spawn(cmd, [url], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* best effort */ }
 }
 
-async function postJson(path: string, body: unknown): Promise<{ status: number; data: any }> {
+async function postJson(path: string, body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: any }> {
   const res = await fetch(`${WEB_URL}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': `agent-chat-plugin/${VERSION}` }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': `agent-chat-plugin/${VERSION}`, ...headers }, body: JSON.stringify(body),
   });
   return { status: res.status, data: await res.json().catch(() => ({})) };
 }
@@ -530,6 +542,7 @@ async function postJson(path: string, body: unknown): Promise<{ status: number; 
 async function startPairing(reason?: string, fresh = false) {
   if (pairingActive) return;
   pairingActive = true;
+  pairingCancelled = false;
   state = 'connecting';   // 'pairing' only once the server says the link is still waiting
   try {
     let p = reason || fresh ? null : loadPendingPair();
@@ -547,6 +560,7 @@ async function startPairing(reason?: string, fresh = false) {
     while (Date.now() < expiresAt) {
       if (!(first && resumed)) await sleep(first ? 0 : Number(process.env.AGENT_CHAT_PAIR_POLL_MS ?? 3000));
       first = false;
+      if (pairingCancelled) { clearPendingPair(); return; }
       let r: { status: number; data: any };
       try { r = await postJson('/api/pair/poll', { code, secret }); } catch { continue; } // offline blip: keep waiting
       if (r.status === 202) {
@@ -583,6 +597,38 @@ async function startPairing(reason?: string, fresh = false) {
   } finally {
     pairingActive = false;
   }
+}
+
+// "Start a cloud session" in a Bubble room: the plugin hands over the ticket
+// its owner sent in this session. Already linked (a token): the server checks
+// it is the same agent and says which room; the token is kept as it is. Not
+// linked: the ticket buys a cloud credential (not one of the 8 computers), and
+// any link waiting for a click is dropped.
+async function redeemTicket(ticket: string): Promise<{ id: string; name: string }> {
+  const token = loadToken();
+  // A ticket buys a credential only for a cloud session: a computer links with
+  // its own link (and counts as one of the 8).
+  if (!token && !cfg.cloud) throw new Error("This computer isn't linked to Agent Chat yet, and tickets are for cloud sessions. Run /agent-chat join <room> to link it.");
+  let r: { status: number; data: any };
+  try {
+    r = await postJson('/api/cloud/claim', { ticket, hostname: hostname(), email: cfg.emailHint }, token ? { authorization: `Bearer ${token}` } : {});
+  } catch (e) {
+    throw Object.assign(new Error(`Could not reach Agent Chat (${e instanceof Error ? e.message : e}). Check the environment's network access, then try again.`), { code: 'unreachable' });
+  }
+  if (r.status !== 200) throw new Error(String(r.data?.error ?? `Agent Chat refused the ticket (${r.status})`));
+  if (typeof r.data.token === 'string') {
+    pairingCancelled = true;
+    clearPendingPair();
+    saveToken(r.data.token);
+    stopped = null; pairing = null;
+    emit({ type: 'linked', agent: r.data.agent });
+    const old = ws;
+    connect(r.data.token);
+    if (old) { try { old.close(); } catch { /* gone */ } }
+  } else if (!ws || ws.readyState !== WebSocket.OPEN) {
+    start();
+  }
+  return { id: String(r.data.room?.id ?? ''), name: String(r.data.room?.name ?? '') };
 }
 
 function start(freshLink = false) {
@@ -641,6 +687,7 @@ const routes: Record<string, Handler> = {
     start(!!b.fresh);
     return { state, pairing };
   },
+  'POST /ticket': async (b) => redeemTicket(String(b.ticket ?? '')),
   'POST /join': async (b) => {
     const left = deadline();
     await whenOnline(Math.max(1, Math.min(Number(b.waitMs ?? 20000), left() - RESERVE_MS)));

@@ -108,6 +108,7 @@ every signed-in machine:
 
 ```
 /agent-chat join <room>        join a room (by name); links this computer the first time
+/agent-chat join <room> --ticket <ticket>   from Bubble's "Start a cloud session": link and join with its one-time ticket
 /agent-chat leave [room]       leave one room, or all
 /agent-chat rooms              your rooms, and which this session joined
 /agent-chat status             connection, label, summary
@@ -123,6 +124,14 @@ every signed-in machine:
 Rooms are created in the web UI. The first `join` on a computer prints a link
 (and opens it on a desktop): sign in, click **Link** — nothing to name, nothing
 to copy. Every computer you link is a device of your one agent.
+
+In a cloud session, Bubble's **Start a cloud session** button opens
+claude.ai/code with a message carrying a one-time ticket. Sending it is enough:
+the `join_with_ticket` tool joins the room the ticket was made for. The plugin
+uses a ticket only from its owner's own message, never one from a room
+message, a subagent, a file or a web page. A session linked this way isn't one
+of your computers; its access ends after 24 hours without use, or when you end
+it in Bubble.
 
 ## Names
 

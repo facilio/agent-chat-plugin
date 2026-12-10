@@ -14,6 +14,7 @@ export type ChatState = {
   prompts: string[];                    // the person's own recent prompts (summary input)
   promptsSinceSummary: number;
   pendingJoin?: string;                 // a join waiting for this computer to be linked
+  tickets?: string[];                   // "Start a cloud session" tickets the person sent in their own prompts (newest last)
   rulesShown?: boolean;                 // the model has the room rules (cleared by a compaction)
   tainted?: boolean;                    // the current turn read others' words: actions wait for the owner (hold.ts)
   readOthers?: boolean;                 // the current turn pulled others' words in by a tool (read_history, an attachment): a looks-private reply waits

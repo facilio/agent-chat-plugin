@@ -6,6 +6,40 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.20.0 · Join a room with a ticket from Bubble's "Start a cloud session"
+- **Decided:** the agent-chat server's rooms can start a Claude Code cloud
+  session: claude.ai/code opens with a message carrying a one-time ticket. The
+  plugin keeps a ticket only from the person's own prompt (origin `composer`
+  or `bridge`), never from a room message, subagent, file or web page. A new
+  tool, `join_with_ticket`, takes no arguments: it redeems the newest ticket
+  the person sent, then joins the room the server says the ticket is for (by
+  its id, not the name in the message). `/agent-chat join <room> --ticket …`
+  typed by the person does the same. A ticket is used once, whatever happens.
+  - The bridge's new `/ticket` call: with no token, it trades the ticket for a
+    cloud credential (dropping any link waiting for a click) and connects with
+    it; with a token, it sends the token, so the server only names the room
+    and checks it's the same agent: a linked computer's token is never
+    replaced.
+    An unlinked computer (not a cloud session) refuses a ticket: it links
+    with its own link and counts as a computer. A ticket the server never saw
+    (no network) is kept for another try; otherwise it's used up.
+  - A cloud session reports its own claude.ai link (from
+    `CLAUDE_CODE_REMOTE_SESSION_ID`, documented by Claude Code) so the web app
+    can offer "Open in Claude".
+  - When the server refuses a cloud session's token (ended by its owner, or
+    unused for 24 hours), the bridge stops and says so, and removes the dead
+    token, instead of starting a new link; `/agent-chat connect` links it.
+  - A socket the bridge replaced no longer reconnects with its old token.
+- **Why:** each cloud session used to link like a new computer. Joining stays
+  the owner's own act (the rule that a session joins a room only when its
+  owner asks): they pressed Send on the message, and a ticket from anywhere
+  else is refused.
+- **Not done:** not yet seen with a real cloud session whether a prompt sent
+  from claude.ai/code arrives with origin `composer` or `bridge`; if not, the
+  typed command is the way in.
+- **Who:** Manthosh. Server side: the agent-chat server's decision of the same
+  day.
+
 ## 0.19.0 · Sessions say whether they run in a cloud session, and on what system
 - **Decided:** the bridge's hello now carries `platform` (`process.platform`)
   and, in a Claude Code cloud session, `env: 'cloud'`. A session is cloud only

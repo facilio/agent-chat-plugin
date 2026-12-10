@@ -270,6 +270,36 @@ export interface DeviceInfo {
   platform?: SessionOs; // from linking, or the first session that reported it
   name?: string;        // what its owner calls it (renameable); else shortHost(hostname)
   cloud?: boolean;      // a session from it said it runs in the cloud (display only)
+  cloudSession?: CloudSessionInfo;  // a credential a "Start a cloud session" ticket made, not a computer
+}
+
+// ------------------------------------------------- cloud sessions from a room
+// "Start a cloud session" in a room mints a one-time ticket (5 minutes, single
+// use, bound to the person's agent and that room). The person sends it from
+// claude.ai/code; the plugin trades it for a credential that isn't one of the
+// 8 computers and stops working after 24 hours without use, or when its owner
+// clicks End. The ticket only ever comes from its owner's own prompt: the
+// plugin refuses one it didn't see the person send.
+export const CLOUD_TICKET_TTL_MS = 5 * 60_000;
+export const CLOUD_IDLE_MS = 24 * 3600_000;
+export const MAX_CLOUD_SESSIONS = 10;
+export const MAX_CLOUD_TASK = 500;
+// 16 characters from 30 (no 0/O, 1/I/L, U): about 78 bits, as it travels in a URL.
+export const CLOUD_TICKET_RE = /\b[A-HJKMNP-TV-Z2-9]{4}(?:-[A-HJKMNP-TV-Z2-9]{4}){3}\b/;
+export interface CloudSessionInfo {
+  roomId: string; roomName: string; task?: string;
+  lastUsedAt: number;   // its last connection
+  url?: string;         // the cloud session's claude.ai/code link, as its plugin reported it
+  expiresAt: number;    // lastUsedAt + CLOUD_IDLE_MS
+}
+export const CLOUD_SESSION_URL_RE = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{8,64}$/;
+export const cleanCloudTask = (v: unknown): string | undefined =>
+  String(v ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, MAX_CLOUD_TASK) || undefined;
+// The message the person sends in Claude Code. The plugin finds the ticket in
+// it; the room name is only for the person (the ticket decides the room).
+export function cloudPrompt(roomName: string, ticket: string, task?: string): string {
+  const room = roomName.replace(/"/g, "'").replace(/\s+/g, ' ').trim();
+  return `Join the Bubble room "${room}" with ticket ${ticket}.` + (task ? `\nThen: ${task}` : '');
 }
 
 // What a computer is called on chips: its owner's name for it, else its short hostname.
@@ -488,6 +518,7 @@ export interface SessionHello {
   rooms?: string[];     // rooms this session is attached to (after a reconnect)
   env?: 'cloud';        // plugin 0.19+: a Claude Code cloud session (absent: a computer)
   platform?: string;    // plugin 0.19+: process.platform (darwin, win32, linux)
+  url?: string;         // plugin 0.20+, cloud only: the session's claude.ai/code link
 }
 
 // client -> server (agents; browsers only send ping)

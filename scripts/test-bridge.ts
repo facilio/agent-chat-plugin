@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import { mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -83,6 +83,7 @@ async function main() {
   // --- fake backend: HTTP pairing + WebSocket
   let pairPolls = 0;
   let pairStart: any = null;
+  const claims: Array<{ body: any; auth?: string }> = [];
   const web = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -94,22 +95,29 @@ async function main() {
         if (++pairPolls < 2) { res.writeHead(202).end('{"status":"pending"}'); return; }
         res.writeHead(200).end(JSON.stringify({ token: 'ac_paired', agent })); return;
       }
+      if (req.url === '/api/cloud/claim') {
+        claims.push({ body: b, auth: req.headers.authorization });
+        res.writeHead(200).end(JSON.stringify({ token: 'ac_cloud', agent, room: { id: 'rm_9', name: 'flowai-deploy' } })); return;
+      }
       res.writeHead(404).end('{}');
     });
   });
   await new Promise<void>((r) => web.listen(0, '127.0.0.1', () => r()));
   const webPort = (web.address() as any).port;
 
-  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  let refuse = 0;   // > 0: $connect refused with this status, as API Gateway does
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', verifyClient: (_info: any, done: any) => (refuse ? done(false, refuse) : done(true)) });
   await new Promise((r) => wss.once('listening', r));
   const wsPort = (wss.address() as any).port;
   let sock!: WebSocket;
   const frames: any[] = [];
   const frameWaiters: Array<(f: any) => void> = [];
   let connects = 0;
+  let lastAuth = '';
   wss.on('connection', (s, req) => {
     connects++;
-    assert.equal(req.headers.authorization, 'Bearer ac_paired');
+    assert.ok(['Bearer ac_paired', 'Bearer ac_cloud'].includes(String(req.headers.authorization)), String(req.headers.authorization));
+    lastAuth = String(req.headers.authorization);
     assert.equal(String(req.headers['user-agent']), `agent-chat-plugin/${PLUGIN_VERSION}`, 'the version comes from plugin.json');
     sock = s;
     s.on('message', (raw) => {
@@ -490,6 +498,58 @@ async function main() {
     const leaving = cmd('POST', '/leave', {});
     reply(await leaveF, { left: ['rm_1'] });
     assert.deepEqual((await leaving).data.left, [{ id: 'rm_1', name: 'general' }]);
+
+    // 10. a cloud session (0.20.0), not linked, its link waiting for a click:
+    // the owner's ticket links it instead (a cloud credential), and the link is dropped
+    child.kill();
+    pairPolls = -1e9;   // nobody clicks Link
+    const home2 = mkdtempSync(join(tmpdir(), 'agent-chat-home-'));
+    const sock2 = join(mkdtempSync(join(tmpdir(), 'acb-')), 'b.sock');
+    const c2 = spawn('node', [join(__dirname, '..', 'plugin', 'dist', 'bridge.cjs')], {
+      env: { ...process.env, HOME: home2, AGENT_CHAT_URL: `ws://127.0.0.1:${wsPort}`, AGENT_CHAT_WEB_URL: `http://127.0.0.1:${webPort}`, AGENT_CHAT_PAIR_POLL_MS: '50', AGENT_CHAT_NO_BROWSER: '1', AGENT_CHAT_DEADLINE_MS: '2500' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    try {
+      let out = '';
+      c2.stdout.on('data', (c) => (out += c));
+      c2.stdin.end(JSON.stringify({ secret: SECRET, socketPath: sock2, sessionId: 'ss_cloud_session_2', label: 'app:main:cloud', cloud: true, sessionUrl: 'https://claude.ai/code/session_01AbCdEfGh', emailHint: owner }));
+      for (let i = 0; i < 200 && !/"type":"pairing"/.test(out); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.match(out, /"type":"pairing"/, 'not linked: a link waits');
+      const cmd2 = (method: string, path: string, body?: unknown) => new Promise<{ status: number; data: any }>((resolve, reject) => {
+        const req = http.request({ socketPath: sock2, path, method, headers: { 'x-bridge-secret': SECRET, 'content-type': 'application/json' } }, (res) => {
+          let raw = ''; res.on('data', (c) => (raw += c)); res.on('end', () => resolve({ status: res.statusCode!, data: JSON.parse(raw || '{}') }));
+        });
+        req.on('error', reject);
+        req.end(body === undefined ? undefined : JSON.stringify(body));
+      });
+      const hello2P = nextFrame();
+      const t = await cmd2('POST', '/ticket', { ticket: 'K7QM-2XDP-9RTV-HNC4' });
+      assert.deepEqual(t.data, { id: 'rm_9', name: 'flowai-deploy' }, "the ticket's room");
+      assert.deepEqual([claims.at(-1)!.body.ticket, claims.at(-1)!.body.email, claims.at(-1)!.auth], ['K7QM-2XDP-9RTV-HNC4', owner, undefined], 'no token yet: none sent');
+      const hello2 = await hello2P;
+      assert.equal(lastAuth, 'Bearer ac_cloud', 'connects with the cloud credential');
+      assert.deepEqual(hello2.session, { id: 'ss_cloud_session_2', label: 'app:main:cloud', rooms: [], env: 'cloud', url: 'https://claude.ai/code/session_01AbCdEfGh', platform: process.platform });
+      assert.match(readFileSync(join(home2, '.claude', 'channels', 'agent-chat', '.env'), 'utf8'), /AGENT_CHAT_TOKEN=ac_cloud/);
+      const polls = pairPolls;
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(pairPolls, polls, 'the waiting link was dropped');
+      // linked now: a second ticket sends the token and gets only the room
+      await cmd2('POST', '/ticket', { ticket: 'K7QM-2XDP-9RTV-HNC5' });
+      assert.equal(claims.at(-1)!.auth, 'Bearer ac_cloud', 'linked: the server checks it is the same agent');
+      // its owner clicks End (or 24 hours unused): the server refuses the token.
+      // A cloud session stops and says so; no new link, and the dead token goes.
+      refuse = 401;
+      sock.terminate();
+      let st: any = {};
+      for (let i = 0; i < 100 && st.state !== 'stopped'; i++) { await new Promise((r) => setTimeout(r, 50)); st = (await cmd2('GET', '/status')).data; }
+      assert.equal(st.state, 'stopped');
+      assert.match(String(st.message), /cloud session's Agent Chat access ended/);
+      assert.equal(st.pairing, null, 'no new link');
+      assert.ok(!existsSync(join(home2, '.claude', 'channels', 'agent-chat', '.env')), 'the dead token is gone');
+      refuse = 0;
+    } finally {
+      c2.kill();
+    }
 
     console.log('bridge: ok');
   } finally {
