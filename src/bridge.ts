@@ -49,6 +49,7 @@ interface Config {
   cursors?: Record<string, string>;
   quiet?: boolean;                     // messages not addressed to this agent take no turn (see onIncoming)
   emailHint?: string;                  // Claude Code's login, for the pairing page's warning
+  cloud?: boolean;                     // a Claude Code cloud session (the chips in rooms say so)
   noBrowser?: boolean;
 }
 
@@ -351,7 +352,11 @@ function connect(token: string) {
     ping = setInterval(() => sock.readyState === WebSocket.OPEN && sock.send('{"action":"ping"}'), 4 * 60_000);
     sock.send(JSON.stringify({
       action: 'hello', reqId: 'hello', version: VERSION, features: ['sessions'], cursors,
-      session: { id: cfg.sessionId, label: session?.label ?? cfg.label, summary: session ? session.summary : cfg.summary, title: session ? session.title : cfg.title, rooms: [...joined] },
+      session: {
+        id: cfg.sessionId, label: session?.label ?? cfg.label, summary: session ? session.summary : cfg.summary, title: session ? session.title : cfg.title, rooms: [...joined],
+        // Where it runs, for its chips: a cloud session, or this computer's system.
+        ...(cfg.cloud ? { env: 'cloud' } : {}), platform: process.platform,
+      },
     }));
   });
 

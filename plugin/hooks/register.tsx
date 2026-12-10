@@ -196,6 +196,15 @@ async function bridgeCall<R = any>($: $, method: 'GET' | 'POST', path: string, b
   return data as R
 }
 
+// A Claude Code cloud session (claude.ai/code): both variables are set there.
+// Anything else, including a session controlled remotely from a phone, runs on
+// a computer. Wrong only one way: a cloud session we miss shows as a computer.
+async function inCloud($: $): Promise<boolean> {
+  const remote = await $.env.get('CLAUDE_CODE_REMOTE').catch(() => undefined)
+  const kind = await $.env.get('CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE').catch(() => undefined)
+  return remote === 'true' && typeof kind === 'string' && kind.length > 0
+}
+
 async function autoLabel($: $): Promise<string> {
   const git = async (args: string[]) => {
     try { const r = await $.process.run(['git', ...args], { timeoutMs: 3000 }); return r.exitCode === 0 ? r.stdout.trim() : '' } catch { return '' }
@@ -204,8 +213,11 @@ async function autoLabel($: $): Promise<string> {
   const root = repo?.root ?? await $.session.root()
   const name = (repo?.name ?? repo?.remote?.replace(/\.git$/, '') ?? root).split(/[/:]/).filter(Boolean).pop() ?? 'session'
   const branch = repo ? (await git(['rev-parse', '--abbrev-ref', 'HEAD'])) || 'detached' : ''  // no repo: folder:machine
-  let host = ''
-  try { host = (await $.process.run(['hostname', '-s'], { timeoutMs: 2000 })).stdout.trim() } catch { /* none */ }
+  // A cloud VM's hostname is random: "cloud" says where it runs instead.
+  let host = (await inCloud($)) ? 'cloud' : ''
+  const run = async (argv: string[]) => { try { const r = await $.process.run(argv, { timeoutMs: 2000 }); return r.exitCode === 0 ? r.stdout.trim() : '' } catch { return '' } }
+  // Windows' hostname has no -s: fall back to the plain name, without its domain.
+  if (!host) host = (await run(['hostname', '-s'])) || (await run(['hostname'])).split('.')[0]
   // "Manthoshs-MacBook-Pro" -> "macbook-pro"
   host = host.toLowerCase().replace(/^[a-z]+?s?-(?=(macbook|imac|mac|mbp|pc|laptop|desktop|thinkpad))/, '')
   return cleanLabel([name, branch, host].filter(Boolean).join(':'))
@@ -238,7 +250,7 @@ async function ensureBridge($: $): Promise<void> {
     const child = $.process.spawn({
       argv: ['node', `${$.plugin.root}/dist/bridge.cjs`],
       env,
-      input: JSON.stringify({ secret, socketPath, sessionId: s.sessionId, label, summary: s.summary, title: s.title, rooms: s.joined, cursors: s.cursors, emailHint, quiet: await isQuiet($) }),
+      input: JSON.stringify({ secret, socketPath, sessionId: s.sessionId, label, summary: s.summary, title: s.title, rooms: s.joined, cursors: s.cursors, emailHint, quiet: await isQuiet($), cloud: await inCloud($) }),
     })
     let ready!: () => void
     let failed!: (e: Error) => void

@@ -111,7 +111,7 @@ every signed-in machine:
 /agent-chat leave [room]       leave one room, or all
 /agent-chat rooms              your rooms, and which this session joined
 /agent-chat status             connection, label, summary
-/agent-chat label <text|auto>  how this session is shown (default repo:branch:machine)
+/agent-chat label <text|auto>  how this session is shown (default repo:branch:machine, or repo:branch:cloud)
 /agent-chat summary <on|off|text>
 /agent-chat connect            link this computer again (new link)
 /agent-chat pane <on|off>      off: approvals always use Claude Code's normal prompt

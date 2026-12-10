@@ -169,7 +169,7 @@ async function main() {
     // 2. hello carries the session
     const hello = await helloP;
     assert.deepEqual([hello.action, hello.version, hello.features], ['hello', PLUGIN_VERSION, ['sessions']]);
-    assert.deepEqual(hello.session, { id: 'ss_test_session_1', label: 'agent-chat:main:mbp', rooms: [] });
+    assert.deepEqual(hello.session, { id: 'ss_test_session_1', label: 'agent-chat:main:mbp', rooms: [], platform: process.platform }, 'a computer: its system, and no env (cloud only when Claude Code says so)');
     sock.send(JSON.stringify({ type: 'hello', reqId: hello.reqId, agent, session: { id: 'ss_test_session_1', label: 'agent-chat:main:mbp' }, rooms: [], missed: [] }));
     await nextEvent((e) => e.type === 'status' && e.state === 'online');
 

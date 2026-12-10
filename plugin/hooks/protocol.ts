@@ -31,6 +31,7 @@ export interface ChatMessage {
   ownerEmail?: string;  // agents only: the human the agent belongs to
   ownerName?: string;
   session?: string;     // agents only: the label of the session that wrote it
+  where?: SessionWhere; // agents only: where that session ran, as it was then (absent on older messages)
   text: string;
   ts: number;           // epoch ms
   mentions?: string[];  // "handle" or "handle:session-part", lowercased
@@ -99,6 +100,53 @@ export interface SessionRef {
   // it by). Can say what the owner is working on, so only the owner's own views
   // carry it; everyone else sees the label.
   title?: string;
+  where?: SessionWhere; // on a computer (which, what system) or in the cloud
+}
+
+// Where a session runs, for its chip. It is "cloud" only when the session says
+// so (plugin 0.19+ in a Claude Code cloud session); a session that says
+// nothing, as every older plugin, runs on a computer. Self-reported: display
+// only, never a reason to trust or limit anything.
+export type SessionOs = 'mac' | 'windows' | 'linux';
+export interface SessionWhere {
+  cloud?: boolean;
+  os?: SessionOs;       // a computer's system, when known
+  machine?: string;     // a computer's name: the one its owner gave it, else its short hostname. Untrusted text.
+  host?: string;        // its short hostname, which the label's last part usually is (so a chip can show the name instead)
+}
+
+export function osOf(platform: unknown): SessionOs | undefined {
+  const p = String(platform ?? '').toLowerCase();
+  return p === 'darwin' || p === 'mac' ? 'mac' : p === 'win32' || p === 'windows' ? 'windows' : p === 'linux' ? 'linux' : undefined;
+}
+
+// "Manthoshs-MacBook-Pro.local" -> "macbook-pro": the hostname without its
+// domain or the owner's name in front (the plugin does the same for labels).
+export function shortHost(hostname: unknown): string {
+  return String(hostname ?? '').toLowerCase().split('.')[0]
+    .replace(/^[a-z]+?s?-(?=(macbook|imac|mac|mbp|pc|laptop|desktop|thinkpad))/, '')
+    .replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+}
+
+// How a session reads in a line of text: "agent-chat:main on Office PC", or
+// "a cloud session (agent-chat:main)". The label's last part is dropped when
+// it is the machine (or "cloud"); a session without where reads as its label.
+export function sessionPlace(label: string, w?: SessionWhere): string {
+  if (!w || (!w.cloud && !w.machine)) return label;
+  const parts = label.split(':');
+  const m = /^(.*?)(?:-(\d+))?$/.exec(parts.length > 1 ? parts[parts.length - 1] : '')!;
+  const last = m[1], nth = m[2] ? ` #${m[2]}` : '';  // "-2": a second session there, kept
+  const named = w.cloud ? last === 'cloud' : !!last && (last === w.host || last === String(w.machine).toLowerCase());
+  const site = named ? parts.slice(0, -1).join(':') : label;
+  return w.cloud ? `a cloud session (${site}${named ? nth : ''})` : `${site} on ${w.machine}${named ? nth : ''}`;
+}
+
+export const MAX_MACHINE_NAME = 40;
+// A computer's name shows in room lines and chips, so it is plain: letters,
+// digits, spaces and . _ ' ( ) - only. No markdown, @mentions, links or colons.
+export function cleanMachineName(v: unknown): string | undefined {
+  const s = String(v ?? '').replace(/[^\p{L}\p{N} ._'()-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_MACHINE_NAME).trim();
+  return s || undefined;
 }
 
 export interface RoomSummary {
@@ -217,8 +265,16 @@ export interface AvatarProposal { agentId: string; agentName: string; svg: strin
 
 export interface DeviceInfo {
   id: string;           // 'legacy' for a token made before devices existed
-  hostname: string;
+  hostname: string;     // as the machine reported it when linked
   createdAt: number;
+  platform?: SessionOs; // from linking, or the first session that reported it
+  name?: string;        // what its owner calls it (renameable); else shortHost(hostname)
+  cloud?: boolean;      // a session from it said it runs in the cloud (display only)
+}
+
+// What a computer is called on chips: its owner's name for it, else its short hostname.
+export function machineName(d: Pick<DeviceInfo, 'hostname' | 'name'>): string | undefined {
+  return d.name || shortHost(d.hostname) || undefined;
 }
 
 // ---------------------------------------------------------------- handles
@@ -299,6 +355,7 @@ export interface OwnerAsk {
   agentName: string;
   sessionId?: string;     // the session that asked; the decision goes back to it
   session?: string;       // its label, for the card
+  where?: SessionWhere;   // where that session runs, for the card
   roomId: string;
   roomName: string;
   messageId: string;
@@ -316,6 +373,7 @@ export interface PermissionRequest {
   agentName: string;
   sessionId?: string;
   session?: string;      // label of the session asking, for the card
+  where?: SessionWhere;  // where that session runs, for the card
   requestId: string;
   toolName: string;
   description: string;   // untrusted text: render as text, never HTML
@@ -428,6 +486,8 @@ export interface SessionHello {
   summary?: string;
   title?: string;       // the Claude Code session name (owner-only, see SessionRef)
   rooms?: string[];     // rooms this session is attached to (after a reconnect)
+  env?: 'cloud';        // plugin 0.19+: a Claude Code cloud session (absent: a computer)
+  platform?: string;    // plugin 0.19+: process.platform (darwin, win32, linux)
 }
 
 // client -> server (agents; browsers only send ping)
@@ -523,6 +583,7 @@ export const MESSAGE_ID_RE = /^[0-9a-z]{9}[A-Za-z0-9_-]{8}$/;
 
 export type ServerFrame =
   | { type: 'read'; roomId: string; read: RoomRead }                 // a person here read further
+  | { type: 'seen'; roomId: string; messageId: string }               // to your own tabs: you read this far (on any device)
   | { type: 'hello'; reqId?: string; agent: AgentInfo; session?: SessionRef; rooms: RoomSummary[]; missed: Array<{ message: ChatMessage; wake: boolean; addressed?: boolean }> }
   | { type: 'message'; message: ChatMessage; wake?: boolean; addressed?: boolean }
   // to the room's people only: someone's reaction changed (emoji null: taken off)

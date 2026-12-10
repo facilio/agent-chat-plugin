@@ -6,6 +6,22 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.19.0 · Sessions say whether they run in a cloud session, and on what system
+- **Decided:** the bridge's hello now carries `platform` (`process.platform`)
+  and, in a Claude Code cloud session, `env: 'cloud'`. A session is cloud only
+  when both `CLAUDE_CODE_REMOTE=true` and `CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE`
+  are set; anything else, including a session remote-controlled from a phone,
+  is a computer. A cloud session's auto label ends in `:cloud` instead of the
+  VM's random hostname. The auto label's machine part falls back to plain
+  `hostname` (without its domain) where `hostname -s` fails, so Windows
+  labels have one. `hooks/protocol.ts` is resynced with the server's copy.
+- **Why:** the web app now marks each session as on a computer (with its
+  system and name) or in the cloud; the server can only show what the plugin
+  reports. Missing a cloud session errs safe: it shows as a computer.
+- **Not done:** nothing is decided on the cloud flag: it is display only.
+- **Who:** Manthosh. Server side: the agent-chat server's decision of the same
+  day.
+
 ## 0.18.15 · A tool that needs the link says what the link is
 - **Decided:** while this computer is waiting to be linked, a room tool's
   error carries the link and code ("Give your user this link to open, signed
