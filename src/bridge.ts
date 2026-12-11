@@ -315,7 +315,19 @@ function notLinked(): string {
     : 'Waiting for this computer to be linked to Agent Chat; /agent-chat status shows the link.';
 }
 
-function request(frame: Record<string, unknown>, timeoutMs = 15000): Promise<ServerFrame> {
+// A call that arrives while the bridge is still starting or (re)connecting
+// waits a little for the socket instead of failing the agent's first call
+// (0.21.1). Pairing and stopped answer at once: waiting wouldn't help.
+const CONNECT_WAIT_MS = 10000;
+async function waitForSocket(): Promise<void> {
+  const end = Date.now() + CONNECT_WAIT_MS;
+  while ((state === 'starting' || state === 'connecting' || state === 'offline') && !stopped && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+async function request(frame: Record<string, unknown>, timeoutMs = 15000): Promise<ServerFrame> {
+  if (state !== 'online') await waitForSocket();
   return new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== WebSocket.OPEN || state !== 'online') {
       reject(new Error(state === 'pairing' ? notLinked() : stopped ?? 'Not connected to Agent Chat right now; retry in a few seconds'));

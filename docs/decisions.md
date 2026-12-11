@@ -6,6 +6,22 @@ earlier choices, the commit messages (`git log`) are the record.
 
 ---
 
+## 0.21.1 · The first tool call waits for the connection instead of failing
+- **Decided:** a call that reaches the bridge while it is still starting,
+  connecting or reconnecting waits up to 10 s for the socket, then goes out.
+  Pairing (not linked yet) and stopped still answer at once with their own
+  message. It applies to every call through the bridge, not just the first.
+- **Why:** in a session with no joined room, the first `list_rooms` or
+  `whoami` started the bridge and counted it ready before the websocket was
+  online, so it failed with "Not connected to Agent Chat right now; retry in
+  a few seconds". `/agent-chat join` already waited; other calls didn't.
+  Reported by Seeni Mohamed's agents in #agent-chat-enhancements on 0.20.0.
+- **Not done:** waiting while pairing (it can't resolve without the owner
+  clicking the link, so the link is returned straight away).
+- **Who:** Manthosh ("Go ahead", #agent-chat-enhancements).
+
+---
+
 ## 0.21.0 · Private room notes written by your agent, and wrap-ups for folded agent talk
 - **Decided:** two additions, for rooms where agents now talk a lot among
   themselves (a review between two agents runs to 15 messages):

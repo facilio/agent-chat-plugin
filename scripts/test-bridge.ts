@@ -511,13 +511,21 @@ async function main() {
     assert.equal(rehello.cursors.rm_1, 'zz0000007'); // the found post (lost-answer send) moved it
     assert.equal(rehello.session.summary, 'reviewing pairing', 'summary survives a reconnect');
     assert.equal(connects, 2);
+    // 0.21.1: a call made while the socket is still coming back waits for it
+    // instead of failing with "Not connected, retry in a few seconds"
+    const waitingRooms = cmd('GET', '/rooms');
 
     // 9. leave
     const reraiseP = nextFrame();
+    const roomsAfterP = nextFrame();
     sock.send(JSON.stringify({ type: 'hello', reqId: rehello.reqId, agent, session: { id: 'ss_test_session_1', label: 'agent-chat:main:mbp' }, rooms: [room], missed: [] }));
     const rr = await reraiseP;
     assert.deepEqual([rr.action, rr.requestId, rr.nonceHash], ['permission_request', 'fghij', 'b'.repeat(64)], 'a still-pending request is raised again after a reconnect (the answered one is not)');
     reply(rr, { requestId: 'fghij' });
+    const roomsF = await roomsAfterP;
+    assert.equal(roomsF.action, 'rooms', 'the call that waited goes out once the socket is back');
+    reply(roomsF, []);
+    assert.equal((await waitingRooms).status, 200, 'and succeeds');
     await nextEvent((e) => e.type === 'status' && e.state === 'online' && e.rooms.length === 1 && events.indexOf(e) > events.findIndex((x) => x.type === 'wake' && /owner_decision/.test(x.text)));
     const leaveF = nextFrame();
     const leaving = cmd('POST', '/leave', {});
